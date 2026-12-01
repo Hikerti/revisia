@@ -1,6 +1,6 @@
 # Развёртывание GR кофе на Linux VPS
 
-Приложение запускается в одном Docker-контейнере. Caddy принимает HTTPS, а SQLite хранится в отдельном каталоге на диске сервера. Для этого запуска почтовые функции отключены. Пользователи входят в существующий кабинет из перенесённой базы.
+Приложение запускается в одном Docker-контейнере. Caddy принимает HTTPS, а SQLite хранится в отдельном каталоге на диске сервера. При отключённой почте владелец входит в перенесённый кабинет или создаёт первый аккаунт по одноразовому коду.
 
 ## 1. Подготовить сервер и домен
 
@@ -17,7 +17,9 @@ sudo install -m 600 /dev/null /srv/revisia/app.env
 
 Путь `/srv/revisia/app.env` создаётся пустым при первой настройке. При обновлениях используйте уже существующий файл.
 
-## 2. Перенести базу и секрет Aqsi
+## 2. Установить базу и секрет Aqsi
+
+Для запуска с нуля установите подготовленную базу с одним кафе и настройками Aqsi в `/srv/revisia/data/gr-coffee.sqlite`. Установите соответствующий файл окружения в `/srv/revisia/app.env`. Оба файла должны иметь права `0600`. Приложение начнёт импорт каталога и чеков за последние семь дней после запуска. Для переноса существующего кабинета выполните следующие шаги.
 
 1. Владелец кабинета меняет начальный пароль через **Настройки → Пароль аккаунта**. Для существующего аккаунта `demo@gr.local` сервер проверяет, что смена пароля записана в аудит. Сделайте копию после смены пароля.
 2. В локальном проекте выполните `npm run backup`. Команда выведет путь к согласованной копии SQLite. Перед переключением команды на новый адрес договоритесь, что после финального бэкапа записи будут вестись только в одном кабинете.
@@ -73,7 +75,15 @@ sudo systemctl reload caddy
 curl -fsS https://inventory.example.com/health
 ```
 
-Обе проверки `/health` должны вернуть `{"ok":true}`. Откройте кабинет, войдите существующим аккаунтом, проверьте товары и остатки, затем выполните обновление Aqsi и убедитесь, что время обмена изменилось. При ошибке смотрите `sudo docker logs --tail 100 revisia` и `sudo journalctl -u caddy -n 100`. [Обратный прокси Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy).
+Обе проверки `/health` должны вернуть `{"ok":true}`. Для новой базы с одним кафе выпустите код первого аккаунта:
+
+```sh
+sudo docker exec revisia npm run --silent setup:owner
+```
+
+Передайте код владельцу по закрытому каналу. Он действует один час. Владелец открывает кабинет, нажимает **Создать первый аккаунт**, вводит код, свой email и пароль. Новый код отменяет предыдущий, а после создания первого аккаунта выпуск кодов отключается.
+
+После входа проверьте товары и остатки, затем выполните обновление Aqsi и убедитесь, что время обмена изменилось. При ошибке смотрите `sudo docker logs --tail 100 revisia` и `sudo journalctl -u caddy -n 100`. [Обратный прокси Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy).
 
 ## 4. Обновлять и восстанавливать
 
@@ -101,3 +111,36 @@ sudo docker tag revisia:previous revisia:current
 ```
 
 Повторите запуск из шага 3. Восстановление вернёт данные на момент создания копии. Изменения, сделанные после этого момента, останутся в сохранённом файле базы `.before-restore`.
+
+## Действующая установка на Debian VPS
+
+На сервере GR кофе приложение запускается напрямую через systemd. Сборка для Linux x86-64 с Node.js находится в `/srv/revisia/app`, SQLite в `/srv/revisia/data`, файл окружения в `/srv/revisia/app.env`. Служба `revisia` слушает только `127.0.0.1:3001`. Служба `revisia-caddy` использует `/etc/revisia/Caddyfile`, перенаправляет HTTP на HTTPS и обновляет сертификат для IP автоматически.
+
+Проверка служб и резервная копия перед обновлением:
+
+```bash
+sudo systemctl status revisia revisia-caddy
+curl -fsS http://127.0.0.1:3001/health
+sudo bash -ec 'set -a; source /srv/revisia/app.env; set +a; cd /srv/revisia/app; runuser -u revisia -- ./bin/node --import tsx scripts/backup.ts'
+```
+
+Подготовьте каталог сборки с Linux-версией Node.js и совместимым `better-sqlite3`. Из корня репозитория выполните:
+
+```bash
+docker build --platform linux/amd64 -t revisia:linux .
+container=$(docker create --platform linux/amd64 revisia:linux)
+release=$(mktemp -d)
+mkdir "$release/bin"
+docker cp "$container:/app/." "$release"
+docker cp "$container:/usr/local/bin/node" "$release/bin/node"
+docker rm "$container"
+tar -C "$release" -czf revisia-linux-amd64.tar.gz .
+```
+
+Передайте архив на сервер. Остановите `revisia`, сохраните прежний `/srv/revisia/app`, распакуйте архив в новый каталог `/srv/revisia/app` с владельцем `root:revisia` и правами для чтения и запуска группой `revisia`. Запустите службу и проверьте `/health` снаружи. Если новая версия меняет схему базы, для отката используйте сохранённую согласованную копию.
+
+Выпуск нового кода для ещё не зарегистрированного владельца:
+
+```bash
+sudo bash -ec 'set -a; source /srv/revisia/app.env; set +a; cd /srv/revisia/app; runuser -u revisia -- ./bin/node --import tsx scripts/setup-owner.ts'
+```

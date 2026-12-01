@@ -59,7 +59,17 @@ export function createApp(
       message: { error: 'Слишком много запросов. Попробуйте позже.' },
     }),
   );
-  app.get('/api/v1/capabilities', (_req, res) => res.json({ emailEnabled }));
+  const canSetUp = () => !emailEnabled && !db.prepare('SELECT 1 FROM users LIMIT 1').get();
+  app.get('/api/v1/capabilities', (_req, res) => {
+    const setupEnabled =
+      canSetUp() &&
+      !!db
+        .prepare(
+          "SELECT 1 FROM tokens WHERE type='setup' AND cafe_id IS NOT NULL AND expires>? LIMIT 1",
+        )
+        .get(new Date().toISOString());
+    res.json({ emailEnabled, setupEnabled });
+  });
   app.use('/api/v1', (req, res, next) => {
     if (
       !emailEnabled &&
@@ -93,6 +103,41 @@ export function createApp(
       path: '/',
     });
   };
+  app.post('/api/v1/auth/setup', async (req, res) => {
+    const p = credentials
+      .extend({
+        token: z
+          .string()
+          .trim()
+          .regex(/^[a-f0-9]{64}$/, 'Введите код установки'),
+      })
+      .refine((value) => value.email !== 'demo@gr.local', {
+        path: ['email'],
+        message: 'Укажите свой адрес почты',
+      })
+      .parse(req.body);
+    const setupCafe = () => {
+      const cafe = canSetUp() && tokenRow(db, p.token, 'setup')?.cafe_id;
+      if (!cafe) fail('Код установки недействителен или уже использован', 403);
+      return cafe;
+    };
+    setupCafe();
+    const hash = await passwordHash(p.password);
+    const id = randomUUID();
+    db.transaction(() => {
+      const cafe = setupCafe();
+      db.prepare('INSERT INTO users(id,cafe_id,email,password,verified) VALUES(?,?,?,?,1)').run(
+        id,
+        cafe,
+        p.email,
+        hash,
+      );
+      db.prepare("DELETE FROM tokens WHERE type='setup'").run();
+      audit(db, cafe, id, 'owner-setup', null);
+    }).immediate();
+    session({ id }, res);
+    res.status(201).json({ ok: true });
+  });
   app.post('/api/v1/auth/register', async (req, res) => {
     const p = credentials.extend({ cafeName: z.string().trim().min(1).max(120) }).parse(req.body);
     if (db.prepare('SELECT id FROM users WHERE email=?').get(p.email))

@@ -13,7 +13,7 @@ COPY --from=build /app/package*.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
-COPY --from=build /app/scripts/backup.ts /app/scripts/restore.ts ./scripts/
+COPY --from=build /app/scripts/backup.ts /app/scripts/restore.ts /app/scripts/setup-owner.ts ./scripts/
 RUN mkdir -p /data
 EXPOSE 3001
 CMD ["npm", "start"]

@@ -43,16 +43,22 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
   const action = query.get('action');
   const [mode, setMode] = useState(action || 'login');
   const [emailEnabled, setEmailEnabled] = useState(false);
+  const [setupEnabled, setSetupEnabled] = useState(false);
   useEffect(() => {
     api('/capabilities')
       .then((c) => {
         setEmailEnabled(c.emailEnabled);
-        if (!c.emailEnabled) setMode('login');
+        setSetupEnabled(c.setupEnabled);
+        setMode((current) => {
+          if (current === 'setup') return c.setupEnabled ? current : 'login';
+          return c.emailEnabled ? current : 'login';
+        });
       })
       .catch(() => setMode('login'));
   }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [setupCode, setSetupCode] = useState('');
   const [cafeName, setCafeName] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -61,6 +67,7 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setFields({});
     setBusy(true);
     try {
       const path =
@@ -75,10 +82,12 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
         email,
         password,
         cafeName,
-        token: query.get('token'),
+        token: mode === 'setup' ? setupCode : query.get('token'),
       });
-      if (mode === 'login') onSuccess();
-      else {
+      if (mode === 'login' || mode === 'setup') {
+        if (mode === 'setup') history.replaceState(null, '', '/');
+        onSuccess();
+      } else {
         setMessage(result.message || 'Готово. Теперь можно войти.');
         if (['verify', 'reset', 'invite'].includes(mode)) {
           history.replaceState(null, '', '/');
@@ -127,6 +136,7 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
             (
               {
                 login: 'С возвращением',
+                setup: 'Первый аккаунт',
                 register: 'Ваша новая кофейня',
                 forgot: 'Восстановление доступа',
                 resend: 'Подтвердить почту',
@@ -143,6 +153,19 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
             : 'Данные вашего кафе доступны только вашей команде.'}
         </p>
         <form onSubmit={submit}>
+          {mode === 'setup' && (
+            <label className="field">
+              Код установки
+              <input
+                type="password"
+                autoComplete="off"
+                value={setupCode}
+                onChange={(e) => setSetupCode(e.target.value)}
+                required
+              />
+              {fields.token && <small className="error">{fields.token}</small>}
+            </label>
+          )}
           {mode === 'register' && (
             <label className="field">
               Название кафе
@@ -163,7 +186,7 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
               {fields.email && <small className="error">{fields.email}</small>}
             </label>
           )}
-          {['login', 'register', 'reset', 'invite'].includes(mode) && (
+          {['login', 'setup', 'register', 'reset', 'invite'].includes(mode) && (
             <label className="field">
               Пароль
               <input
@@ -190,9 +213,24 @@ function Auth({ onSuccess }: { onSuccess: () => void }) {
                 ? 'Войти в кафе'
                 : mode === 'register'
                   ? 'Создать кафе'
-                  : 'Продолжить'}
+                  : mode === 'setup'
+                    ? 'Создать аккаунт'
+                    : 'Продолжить'}
           </Button>
         </form>
+        {setupEnabled && (
+          <div className="auth-links">
+            <button
+              onClick={() => {
+                setMode(mode === 'setup' ? 'login' : 'setup');
+                setError('');
+                setFields({});
+              }}
+            >
+              {mode === 'setup' ? 'Вернуться ко входу' : 'Создать первый аккаунт'}
+            </button>
+          </div>
+        )}
         {emailEnabled && (
           <div className="auth-links">
             <button

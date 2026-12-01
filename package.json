@@ -10,6 +10,7 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "backup": "node --import tsx scripts/backup.ts",
     "restore": "node --import tsx scripts/restore.ts",
+    "setup:owner": "node --import tsx scripts/setup-owner.ts",
     "seed": "node --import tsx scripts/seed.ts",
     "format": "prettier --write server src scripts tests docs",
     "test:browser": "node --import tsx scripts/production-qa.ts"

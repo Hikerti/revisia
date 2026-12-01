@@ -9,6 +9,47 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const at = '2026-11-01T00:00:00.000Z';
+test('a fresh installation can create its first owner once without email', async (t) => {
+  const mailDisabled = process.env.MAIL_DISABLED;
+  process.env.MAIL_DISABLED = 'true';
+  const db = openDb(':memory:');
+  t.after(() => {
+    db.close();
+    if (mailDisabled === undefined) delete process.env.MAIL_DISABLED;
+    else process.env.MAIL_DISABLED = mailDisabled;
+  });
+  db.prepare('INSERT INTO cafes(id,name,created_at) VALUES(?,?,?)').run('first', 'GR кофе', at);
+  setConfig(db, 'first', { key: 'encrypted', devices: ['device'], managed: true });
+  const code = token(db, 'setup', '', 'first');
+  const { app } = createApp(db);
+  const owner = { email: 'owner@example.test', password: 'ownerPassword123' };
+  assert.equal((await request(app).get('/api/v1/capabilities')).body.setupEnabled, true);
+  assert.equal(
+    (
+      await request(app)
+        .post('/api/v1/auth/setup')
+        .send({ ...owner, token: '0'.repeat(64) })
+    ).status,
+    403,
+  );
+  const attempts = await Promise.all([
+    request(app)
+      .post('/api/v1/auth/setup')
+      .send({ ...owner, token: code }),
+    request(app)
+      .post('/api/v1/auth/setup')
+      .send({ ...owner, token: code }),
+  ]);
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [201, 403]);
+  const cookie = attempts.find(({ status }) => status === 201)!.headers['set-cookie'][0];
+  const me = await request(app).get('/api/v1/me').set('Cookie', cookie);
+  assert.equal(me.status, 200);
+  assert.equal(me.body.user.email, owner.email);
+  assert.equal(me.body.cafe.id, 'first');
+  assert.equal(me.body.sync.connected, true);
+  assert.equal((await request(app).get('/api/v1/capabilities')).body.setupEnabled, false);
+  assert.equal((await request(app).post('/api/v1/auth/login').send(owner)).status, 200);
+});
 async function setup() {
   const db = openDb(':memory:');
   for (const c of ['a', 'b']) {
