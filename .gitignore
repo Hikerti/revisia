@@ -1,0 +1,13 @@
+node_modules/
+dist/
+data/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db*
+.DS_Store
+playwright-report/
+test-results/
+.codebase-memory/
+artifacts/
