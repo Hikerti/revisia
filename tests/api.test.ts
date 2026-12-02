@@ -186,6 +186,78 @@ test('inventory rejects blank counts, posting is atomic and not duplicated', asy
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM movements').get() as any).n, 1);
   db.close();
 });
+test('kilograms and liters work in ingredient prices, recipes and inventory', async (t) => {
+  const { db, app, cookie } = await setup();
+  t.after(() => db.close());
+  const create = (kind: string, data: object) =>
+    request(app)
+      .post('/api/v1/records/' + kind)
+      .set('Cookie', cookie)
+      .send(data);
+  const coffee = await create('ingredients', {
+    name: 'Кофе',
+    unit: 'кг',
+    prices: [{ from: at, value: 2000 }],
+  });
+  const milk = await create('ingredients', {
+    name: 'Молоко',
+    unit: 'л',
+    prices: [{ from: at, value: 120 }],
+  });
+  assert.equal(coffee.status, 201);
+  assert.equal(milk.status, 201);
+  const coffeeId = coffee.body.id;
+  const milkId = milk.body.id;
+  const initial = await create('inventories', {
+    name: 'Первый пересчёт',
+    at,
+    status: 'posted',
+    initial: true,
+    lines: [
+      { ingredientId: coffeeId, quantity: 1 },
+      { ingredientId: milkId, quantity: 2 },
+    ],
+  });
+  assert.equal(initial.status, 201);
+  const supply = await create('supplies', {
+    name: 'Поставка',
+    at: '2026-11-02T00:00:00.000Z',
+    status: 'posted',
+    lines: [
+      { ingredientId: coffeeId, quantity: 0.5 },
+      { ingredientId: milkId, quantity: 1.5 },
+    ],
+  });
+  assert.equal(supply.status, 201);
+  const product = await create('products', {
+    name: 'Латте',
+    price: 250,
+    recipes: [
+      {
+        from: at,
+        lines: [
+          { ingredientId: coffeeId, quantity: 0.018 },
+          { ingredientId: milkId, quantity: 0.25 },
+        ],
+      },
+    ],
+  });
+  assert.equal(product.status, 201);
+  save(db, 'a', 'receipts', {
+    at: '2026-11-03T00:00:00.000Z',
+    type: 1,
+    total: 250000,
+    lines: [{ productId: product.body.id, quantity: 10, total: 250000 }],
+  });
+  const catalog = await request(app).get('/api/v1/records/products').set('Cookie', cookie);
+  assert.equal(catalog.body.rows[0].cost.ingredients, 6600);
+  const ingredients = await request(app).get('/api/v1/records/ingredients').set('Cookie', cookie);
+  const balances = Object.fromEntries(
+    ingredients.body.rows.map((r: any) => [r.data.unit, r.balance]),
+  );
+  assert.deepEqual(balances, { кг: 1.32, л: 1 });
+});
+
 test('failed sync blocks inventory posting, preserving draft', async () => {
   const { db, cookie } = await setup();
   const { app } = createApp(db, {

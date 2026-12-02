@@ -66,7 +66,7 @@ const doc = {
 export const schemas: Record<string, z.ZodType> = {
   ingredients: z.object({
     name,
-    unit: z.enum(['г', 'мл', 'шт']),
+    unit: z.enum(['г', 'кг', 'мл', 'л', 'шт']),
     prices: revisions,
     archived: z.boolean().default(false),
   }),

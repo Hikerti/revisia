@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { Button } from './components/ui/button';
-import { api, send, rub } from './api';
+import { api, send, rub, num } from './api';
 export const titles: Record<string, string> = {
   ingredients: 'Ингредиенты',
   products: 'Товары',
@@ -230,7 +230,9 @@ export function Editor({
                   onChange={(e) => set('unit', e.target.value)}
                 >
                   <option>г</option>
+                  <option value="кг">кг</option>
                   <option>мл</option>
+                  <option value="л">л</option>
                   <option>шт</option>
                 </select>
               </label>
@@ -255,7 +257,9 @@ export function Editor({
                 ))}
                 <div className="form-grid">
                   <label className="field">
-                    {old ? 'Новая цена, ₽ (необязательно)' : 'Цена, ₽'}
+                    {old ? 'Новая цена' : 'Цена'},{' '}
+                    {kind === 'ingredients' ? `₽ / ${data.unit}` : '₽'}
+                    {old ? ' (необязательно)' : ''}
                     <input
                       type="number"
                       min="0"
@@ -448,14 +452,14 @@ export function Editor({
                       {kind === 'inventories' && (
                         <div className="inventory-comparison">
                           <span>
-                            Расчёт: {(balances[l.ingredientId] || 0) / 1000} {ing?.data.unit}
+                            Расчёт: {num((balances[l.ingredientId] || 0) / 1000)} {ing?.data.unit}
                           </span>
                           <strong>
                             {l.quantity === null
                               ? 'Ещё не посчитано'
                               : data.initial
                                 ? 'Начальный остаток'
-                                : `Разница: ${Number(l.quantity) - (balances[l.ingredientId] || 0) / 1000} ${ing?.data.unit}`}
+                                : `Разница: ${num(Number(l.quantity) - (balances[l.ingredientId] || 0) / 1000)} ${ing?.data.unit}`}
                           </strong>
                         </div>
                       )}
