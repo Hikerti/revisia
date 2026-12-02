@@ -7,10 +7,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { resolve, dirname, join } from 'node:path';
 import { readdirSync, statSync, statfsSync, existsSync } from 'node:fs';
 import { all, get, save, audit, type DB } from './db.js';
-import { kinds, schemas, fail, timezone } from './model.js';
+import { kinds, schemas, fail, timezone, ingredientUnit } from './model.js';
 import { ledger, rebuild, report, productCost, period } from './accounting.js';
 import { digest, passwordHash, verifyPassword, token, tokenRow, consume, mail } from './auth.js';
 import { config, syncService } from './aqsi.js';
+import { convertIngredientUnit } from './ingredients.js';
 const credentials = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email()),
   password: z.string().min(10, 'Минимум 10 символов').max(128),
@@ -456,7 +457,10 @@ export function createApp(
             : Date.parse(end) >= Date.parse(p.from)) && Date.parse(at) < Date.parse(p.to)
         );
       });
-    if (req.query.status)
+    if (kind === 'ingredients') {
+      if (req.query.status !== 'all')
+        rows = rows.filter((r) => Boolean(r.data.archived) === (req.query.status === 'archived'));
+    } else if (req.query.status)
       rows = rows.filter(
         (r) =>
           r.data.status === req.query.status ||
@@ -546,8 +550,6 @@ export function createApp(
           )
             fail('Новая версия должна быть позже предыдущей');
       }
-    if (kind === 'ingredients' && old && data.unit !== old.data.unit)
-      fail('Базовую единицу менять нельзя');
     if (kind === 'shifts') {
       if (data.status === 'confirmed' && Date.parse(data.actualEnd) > Date.now())
         fail('Нельзя подтвердить ещё не отработанные часы');
@@ -634,10 +636,24 @@ export function createApp(
     const old = req.params.id ? get(db, cafe, req.params.id) : undefined;
     if (req.params.id && (!old || old.kind !== kind)) fail('Запись не найдена', 404);
     const data: any = schemas[kind].parse(req.body);
+    const expectedUnits = new Map(
+      Object.entries(z.record(z.string(), ingredientUnit).parse(req.body._ingredientUnits ?? {})),
+    );
+    const checkUnits = () => {
+      for (const [id, unit] of expectedUnits)
+        if (get(db, cafe, id)?.data.unit !== unit)
+          fail(
+            'Единица ингредиента изменилась. Откройте запись заново и проверьте количество.',
+            409,
+          );
+    };
+    checkUnits();
     if (old && ['posted', 'cancelled'].includes(old.data.status))
       fail('Проведённый документ изменяется через отмену', 409);
     validate(cafe, kind, data, old);
     if (kind === 'inventories' && data.status === 'posted') {
+      for (const line of data.lines)
+        expectedUnits.set(line.ingredientId, get(db, cafe, line.ingredientId)!.data.unit);
       const before = ledger(all(db, cafe));
       await sync(
         cafe,
@@ -670,14 +686,19 @@ export function createApp(
       const current = old && get(db, cafe, old.id);
       if (old && current?.updatedAt !== req.body._updatedAt && req.body._updatedAt !== undefined)
         fail('Запись изменена другим пользователем. Обновите страницу.', 409);
+      checkUnits();
       if (current && ['posted', 'cancelled'].includes(current.data.status))
         fail('Документ уже проведён', 409);
       validate(cafe, kind, data, current);
+      const updated =
+        kind === 'ingredients' && current && current.data.unit !== data.unit
+          ? convertIngredientUnit(db, cafe, current, data)
+          : data;
       const r = save(
         db,
         cafe,
         kind,
-        { ...data, authorId: old?.data.authorId || req.user.id },
+        { ...updated, authorId: old?.data.authorId || req.user.id },
         old?.id,
       );
       if (!old && requestKey)

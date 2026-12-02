@@ -866,6 +866,17 @@ function Records({ kind, params, update, refresh, me, changed }: any) {
               <option value="createdAt">Дата создания</option>
             </select>
           )}
+          {actual === 'ingredients' && (
+            <select
+              aria-label="Видимость ингредиентов"
+              value={params.get('status') || ''}
+              onChange={(e) => update({ status: e.target.value, page: '' })}
+            >
+              <option value="">Активные</option>
+              <option value="archived">Архив</option>
+              <option value="all">Все ингредиенты</option>
+            </select>
+          )}
           {!isRef && (
             <select
               aria-label="Статус"
@@ -1016,6 +1027,9 @@ function Records({ kind, params, update, refresh, me, changed }: any) {
                     <span>{date(r)}</span>
                     {r.data.status && (
                       <span className={'badge ' + r.data.status}>{statusNames[r.data.status]}</span>
+                    )}
+                    {actual === 'ingredients' && r.data.archived && (
+                      <span className="badge cancelled">В архиве</span>
                     )}
                   </div>
                   <Button

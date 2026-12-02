@@ -41,6 +41,10 @@ export function Editor({
   const [requestKey] = useState(() => crypto.randomUUID());
   const now = DateTime.now().setZone(zone).toFormat("yyyy-MM-dd'T'HH:mm");
   const old = row?.data;
+  const ingredientSnapshot = useRef<any[]>([]);
+  if (!ingredientSnapshot.current.length)
+    ingredientSnapshot.current = lookup.filter((r) => r.kind === 'ingredients');
+  const ingredients = ingredientSnapshot.current;
   const [data, setData] = useState<any>(() => ({
     ...old,
     name: old?.name || '',
@@ -172,6 +176,14 @@ export function Editor({
           actualEnd: actualEnd ? iso(actualEnd) : null,
         };
       if (old) payload._updatedAt = row.updatedAt;
+      if (payload.lines || (kind === 'products' && changeRecipe)) {
+        const ids = new Set(lines.map((line) => line.ingredientId));
+        payload._ingredientUnits = Object.fromEntries(
+          ingredients
+            .filter((ingredient) => ids.has(ingredient.id))
+            .map((ingredient) => [ingredient.id, ingredient.data.unit]),
+        );
+      }
       await send(`/records/${kind}${row ? '/' + row.id : ''}`, payload, row ? 'PUT' : 'POST', {
         'Idempotency-Key': requestKey,
       });
@@ -180,6 +192,30 @@ export function Editor({
     } catch (e: any) {
       setError(e.message);
       setFields(e.fields || {});
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function toggleIngredientArchive() {
+    if (
+      !old.archived &&
+      !confirm('Удалить ингредиент из активного списка? Его можно вернуть из архива.')
+    )
+      return;
+    if (dirty && !confirm('Изменения в карточке не сохранены. Продолжить?')) return;
+    setBusy(true);
+    setError('');
+    setFields({});
+    try {
+      await send(
+        `/records/ingredients/${row.id}`,
+        { ...old, archived: !old.archived, _updatedAt: row.updatedAt },
+        'PUT',
+      );
+      onSaved();
+      onClose();
+    } catch (e: any) {
+      setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -197,7 +233,6 @@ export function Editor({
       active = false;
     };
   }, [kind, date, row?.id]);
-  const ingredients = lookup.filter((r) => r.kind === 'ingredients');
   return (
     <Dialog.Root open onOpenChange={(v) => !v && requestClose()}>
       <Dialog.Portal>
@@ -226,7 +261,7 @@ export function Editor({
                 Базовая единица
                 <select
                   value={data.unit}
-                  disabled={!!old}
+                  disabled={busy}
                   onChange={(e) => set('unit', e.target.value)}
                 >
                   <option>г</option>
@@ -235,6 +270,11 @@ export function Editor({
                   <option value="л">л</option>
                   <option>шт</option>
                 </select>
+                {old && old.unit !== data.unit && (
+                  <small className="muted">
+                    При смене г ↔ кг или мл ↔ л история цен и количества пересчитываются.
+                  </small>
+                )}
               </label>
             )}
             {kind === 'employees' && field('Телефон', 'phone', 'tel')}
@@ -252,7 +292,10 @@ export function Editor({
                     <span>
                       {DateTime.fromISO(v.from).setZone(zone).toFormat('dd.MM.yyyy HH:mm')}
                     </span>
-                    <strong>{rub(v.value * 100)}</strong>
+                    <strong>
+                      {rub(v.value * 100)}
+                      {kind === 'ingredients' ? ` / ${old.unit}` : ''}
+                    </strong>
                   </div>
                 ))}
                 <div className="form-grid">
@@ -406,11 +449,13 @@ export function Editor({
                           }
                         >
                           <option value="">Выберите ингредиент</option>
-                          {ingredients.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.data.name}
-                            </option>
-                          ))}
+                          {ingredients
+                            .filter((r) => !r.data.archived || r.id === l.ingredientId)
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.data.name}
+                              </option>
+                            ))}
                         </select>
                       </label>
                       <label className="field">
@@ -618,6 +663,16 @@ export function Editor({
               </section>
             )}
             <footer className="dialog-footer">
+              {kind === 'ingredients' && old && (
+                <Button
+                  type="button"
+                  variant={old.archived ? 'outline' : 'danger'}
+                  disabled={busy}
+                  onClick={toggleIngredientArchive}
+                >
+                  {old.archived ? 'Вернуть из архива' : 'Удалить из списка'}
+                </Button>
+              )}
               {old && ['posted', 'confirmed', 'planned'].includes(old.status) && (
                 <Button
                   type="button"

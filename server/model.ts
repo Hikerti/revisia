@@ -25,7 +25,7 @@ const instant = z.iso
   .datetime({ offset: true })
   .refine((v) => DateTime.fromISO(v, { setZone: true }).isValid, 'Некорректная дата');
 const name = z.string().trim().min(1, 'Введите название').max(200);
-const quantity = z
+export const quantity = z
   .number()
   .finite()
   .nonnegative()
@@ -35,7 +35,7 @@ const quantity = z
     'Не более 3 знаков после запятой',
   );
 const positive = quantity.refine((v) => v > 0, 'Количество должно быть больше нуля');
-const price = z
+export const price = z
   .number()
   .finite()
   .nonnegative()
@@ -63,10 +63,11 @@ const doc = {
   status: z.enum(['draft', 'posted', 'cancelled']).default('draft'),
   note: z.string().max(1000).default(''),
 };
+export const ingredientUnit = z.enum(['г', 'кг', 'мл', 'л', 'шт']);
 export const schemas: Record<string, z.ZodType> = {
   ingredients: z.object({
     name,
-    unit: z.enum(['г', 'кг', 'мл', 'л', 'шт']),
+    unit: ingredientUnit,
     prices: revisions,
     archived: z.boolean().default(false),
   }),

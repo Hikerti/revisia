@@ -258,6 +258,99 @@ test('kilograms and liters work in ingredient prices, recipes and inventory', as
   assert.deepEqual(balances, { кг: 1.32, л: 1 });
 });
 
+test('changing grams to kilograms preserves inventory, recipe cost and price history', async (t) => {
+  const { db, app, cookie } = await setup();
+  t.after(() => db.close());
+  const prices = [{ from: at, value: 2 }];
+  const ingredient = save(db, 'a', 'ingredients', { name: 'Кофе', unit: 'г', prices });
+  const line = { ingredientId: ingredient.id, quantity: 18 };
+  const product = save(db, 'a', 'products', {
+    name: 'Эспрессо',
+    price: 180,
+    markup: 100,
+    recipes: [{ from: at, lines: [line] }],
+  });
+  const opening = save(db, 'a', 'inventories', {
+    at,
+    initial: true,
+    status: 'posted',
+    lines: [{ ...line, quantity: 1000 }],
+  });
+  save(db, 'a', 'receipts', {
+    at: '2026-11-02T00:00:00.000Z',
+    type: 1,
+    total: 18000,
+    lines: [{ productId: product.id, quantity: 1, total: 18000 }],
+  });
+  const end = '2026-11-03T00:00:00.000Z';
+  const result = await request(app)
+    .put('/api/v1/records/ingredients/' + ingredient.id)
+    .set('Cookie', cookie)
+    .send({
+      ...ingredient.data,
+      unit: 'кг',
+      prices: [...prices, { from: end, value: 2400 }],
+      _updatedAt: ingredient.updatedAt,
+    });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.data.prices, [
+    { from: at, value: 2000 },
+    { from: end, value: 2400 },
+  ]);
+  assert.equal(all(db, 'a', 'products')[0].data.recipes[0].lines[0].quantity, 0.018);
+  assert.equal(
+    all(db, 'a', 'inventories').find((r) => r.id === opening.id)?.data.lines[0].quantity,
+    1,
+  );
+  const movements = await request(app).get('/api/v1/movements').set('Cookie', cookie);
+  assert.equal(movements.body.rows.find((row: any) => row.category === 'sale').cost, 3600);
+  const ingredients = await request(app).get('/api/v1/records/ingredients').set('Cookie', cookie);
+  assert.equal(ingredients.body.rows[0].balance, 0.982);
+  const stale = await request(app)
+    .post('/api/v1/records/supplies')
+    .set('Cookie', cookie)
+    .send({ name: 'Поставка', at: end, lines: [line], _ingredientUnits: { [ingredient.id]: 'г' } });
+  assert.equal(stale.status, 409);
+});
+
+test('an inexact conversion is atomic and archived ingredients remain accessible', async (t) => {
+  const { db, app, cookie } = await setup();
+  t.after(() => db.close());
+  const ingredient = save(db, 'a', 'ingredients', {
+    name: 'Молоко',
+    unit: 'мл',
+    prices: [{ from: at, value: 0.1 }],
+  });
+  const product = save(db, 'a', 'products', {
+    name: 'Раф',
+    recipes: [{ from: at, lines: [{ ingredientId: ingredient.id, quantity: 10.5 }] }],
+  });
+  const path = '/api/v1/records/ingredients/' + ingredient.id;
+  const edit = (data: object) =>
+    request(app)
+      .put(path)
+      .set('Cookie', cookie)
+      .send({ ...ingredient.data, ...data });
+  assert.equal((await edit({ unit: 'л' })).status, 409);
+  assert.equal((await edit({ unit: 'кг' })).status, 409);
+  assert.deepEqual(all(db, 'a', 'products'), [product]);
+  assert.equal((await edit({ archived: true })).status, 200);
+  assert.equal(
+    (await request(app).get('/api/v1/records/ingredients').set('Cookie', cookie)).body.total,
+    0,
+  );
+  const archived = await request(app)
+    .get('/api/v1/records/ingredients?status=archived')
+    .set('Cookie', cookie);
+  assert.equal(archived.body.rows[0].id, ingredient.id);
+  assert.equal((await request(app).get(path).set('Cookie', cookie)).body.data.unit, 'мл');
+  assert.equal((await edit({ archived: false })).status, 200);
+  assert.equal(
+    (await request(app).get('/api/v1/records/ingredients').set('Cookie', cookie)).body.total,
+    1,
+  );
+});
+
 test('failed sync blocks inventory posting, preserving draft', async () => {
   const { db, cookie } = await setup();
   const { app } = createApp(db, {
